@@ -98,10 +98,12 @@ const parseCookies = (cookieHeader = '') => {
 
 const getClientIp = (req) => req.ip || req.socket?.remoteAddress || 'unknown';
 
-const setSessionCookie = (res, sessionId) => {
+const setSessionCookie = (req, res, sessionId) => {
   res.cookie(SESSION_COOKIE, sessionId, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    // Follow the request protocol so HTTP Docker entrypoints can keep the session.
+    // HTTPS deployments still get a Secure cookie via nginx X-Forwarded-Proto.
+    secure: Boolean(req.secure),
     sameSite: 'lax',
     path: '/',
     maxAge: 365 * 24 * 60 * 60 * 1000
@@ -132,7 +134,7 @@ const attachSession = (req, res, next) => {
     const sessionId = randomUUID();
     const user = createUser(sessionId);
     incrementIpSessionsCreated(clientIp);
-    setSessionCookie(res, sessionId);
+    setSessionCookie(req, res, sessionId);
 
     req.user = user;
     req.clientIp = clientIp;
