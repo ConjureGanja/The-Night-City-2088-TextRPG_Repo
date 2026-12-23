@@ -51,25 +51,43 @@ const createTables = () => {
       FOREIGN KEY (user_id) REFERENCES users (id)
     )
   `);
+
+  // IP-bound daily usage so rotating sessions cannot reset free-tier quota
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ip_daily_usage (
+      ip TEXT,
+      date TEXT,
+      total_requests INTEGER DEFAULT 0,
+      sessions_created INTEGER DEFAULT 0,
+      PRIMARY KEY (ip, date)
+    )
+  `);
 };
 
 createTables();
 
 // User management functions
-export const getOrCreateUser = (fingerprint, email = null) => {
+export const getUserBySessionId = (sessionId) => {
   const selectStmt = db.prepare('SELECT * FROM users WHERE fingerprint = ?');
-  let user = selectStmt.get(fingerprint);
-    if (!user) {
-    const userId = randomUUID();
-    const insertStmt = db.prepare(`
-      INSERT INTO users (id, fingerprint, email) 
-      VALUES (?, ?, ?)
-    `);
-    insertStmt.run(userId, fingerprint, email);
-    user = { id: userId, fingerprint, email, subscription_type: 'free' };
+  return selectStmt.get(sessionId) || null;
+};
+
+export const createUser = (sessionId, email = null) => {
+  const userId = randomUUID();
+  const insertStmt = db.prepare(`
+    INSERT INTO users (id, fingerprint, email) 
+    VALUES (?, ?, ?)
+  `);
+  insertStmt.run(userId, sessionId, email);
+  return { id: userId, fingerprint: sessionId, email, subscription_type: 'free' };
+};
+
+export const getOrCreateUser = (fingerprint, email = null) => {
+  const user = getUserBySessionId(fingerprint);
+  if (user) {
+    return user;
   }
-  
-  return user;
+  return createUser(fingerprint, email);
 };
 
 export const getUserUsageToday = (userId) => {
@@ -81,6 +99,39 @@ export const getUserUsageToday = (userId) => {
   `);
   const result = stmt.get(userId, today);
   return result || { total_requests: 0, total_tokens: 0 };
+};
+
+export const getIpUsageToday = (ip) => {
+  const today = new Date().toISOString().split('T')[0];
+  const stmt = db.prepare(`
+    SELECT total_requests, sessions_created
+    FROM ip_daily_usage
+    WHERE ip = ? AND date = ?
+  `);
+  const result = stmt.get(ip, today);
+  return result || { total_requests: 0, sessions_created: 0 };
+};
+
+export const incrementIpUsage = (ip) => {
+  const today = new Date().toISOString().split('T')[0];
+  const stmt = db.prepare(`
+    INSERT INTO ip_daily_usage (ip, date, total_requests, sessions_created)
+    VALUES (?, ?, 1, 0)
+    ON CONFLICT(ip, date) DO UPDATE SET
+      total_requests = total_requests + 1
+  `);
+  stmt.run(ip, today);
+};
+
+export const incrementIpSessionsCreated = (ip) => {
+  const today = new Date().toISOString().split('T')[0];
+  const stmt = db.prepare(`
+    INSERT INTO ip_daily_usage (ip, date, total_requests, sessions_created)
+    VALUES (?, ?, 0, 1)
+    ON CONFLICT(ip, date) DO UPDATE SET
+      sessions_created = sessions_created + 1
+  `);
+  stmt.run(ip, today);
 };
 
 export const incrementUserUsage = (userId, endpoint, tokensUsed = 0) => {

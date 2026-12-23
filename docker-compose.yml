@@ -12,8 +12,8 @@ services:
       - DATABASE_URL=/app/data/nightcity.db
     env_file:
       - .env.production
-    ports:
-      - "3001:3001"
+    expose:
+      - "3001"
     volumes:
       - nightcity-data:/app/data
       - nightcity-logs:/app/logs
